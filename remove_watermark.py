@@ -77,3 +77,69 @@ def inpaint_watermark(img: np.ndarray) -> np.ndarray:
     restored = cv2.inpaint(img, mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
     return restored
 
+
+import argparse
+import os
+import sys
+import pdf2image
+from pdf2image import convert_from_path
+from pdf2image.exceptions import PDFInfoNotInstalledError
+
+def process_pdf(pdf_path: str, output_dir: str, dpi: int = 200):
+    """
+    将输入的 PDF 转换为高清图片，然后逐页去除 "notebooklm" 水印并保存至输出目录。
+    """
+    if not os.path.exists(pdf_path):
+        print(f"Error: 找不到指定的 PDF 文件：{pdf_path}", file=sys.stderr)
+        sys.exit(1)
+
+    os.makedirs(output_dir, exist_ok=True)
+    print(f"[*] 正在转换 PDF: {pdf_path} (DPI={dpi}) ...")
+
+    # 1. PDF 转换为图片序列，加入 poppler 的异常捕获
+    try:
+        pages = pdf2image.convert_from_path(pdf_path, dpi=dpi)
+    except PDFInfoNotInstalledError:
+        print("\n[!] 错误: 检测到系统缺少 poppler 依赖包！", file=sys.stderr)
+        print("这是一个 PDF 处理依赖，需要安装后才能正常运行此 Skill。", file=sys.stderr)
+        print("【安装指引】", file=sys.stderr)
+        print("  - macOS (推荐): 运行 'brew install poppler'", file=sys.stderr)
+        print("  - Linux (Debian/Ubuntu): 运行 'sudo apt-get install poppler-utils'", file=sys.stderr)
+        print("  - Windows: 请下载 poppler 并在系统环境变量 PATH 中添加其 bin 目录。", file=sys.stderr)
+        sys.exit(1)
+    except Exception as e:
+        print(f"Error: 转换 PDF 失败: {str(e)}", file=sys.stderr)
+        sys.exit(1)
+
+    total_pages = len(pages)
+    print(f"[+] PDF 转换成功。共计 {total_pages} 页，开始进行水印精准去除...")
+
+    # 2. 遍历处理每一页
+    for idx, page in enumerate(pages):
+        page_num = idx + 1
+        # 将 PIL 转换为 OpenCV BGR 格式
+        img_bgr = cv2.cvtColor(np.array(page), cv2.COLOR_RGB2BGR)
+
+        # 去除水印
+        clean_img = inpaint_watermark(img_bgr)
+
+        # 保存图片
+        output_filename = f"page_{page_num:03d}.png"
+        output_path = os.path.join(output_dir, output_filename)
+        cv2.imwrite(output_path, clean_img)
+
+        print(f"  -> [{page_num}/{total_pages}] 已完成并保存至 {output_filename}")
+
+    print(f"\n[✓] 恭喜！所有页面处理完毕。输出的干净图片保存在：{output_dir}")
+
+if __name__ == "__main__":
+    # 仅当作为脚本直接运行时解析命令行参数
+    parser = argparse.ArgumentParser(description="NotebookLM PDF 去水印 Skill 执行脚本")
+    parser.add_argument("--input", "-i", required=True, help="输入的 PDF 演示文稿路径")
+    parser.add_argument("--output", "-o", required=True, help="去除水印后的图片输出文件夹路径")
+    parser.add_argument("--dpi", "-d", type=int, default=200, help="PDF 渲染的 DPI 像素密度 (默认 200)")
+
+    args = parser.parse_args()
+    process_pdf(args.input, args.output, args.dpi)
+
+
