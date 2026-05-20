@@ -61,3 +61,19 @@ def get_watermark_mask(img: np.ndarray) -> np.ndarray:
     # 7. 贴回全局 Mask 的右下角
     mask[roi_y:height, roi_x:width] = dilated_roi_mask
     return mask
+
+def inpaint_watermark(img: np.ndarray) -> np.ndarray:
+    """
+    检测输入图像中的 notebooklm 水印，并应用 Telea 算法对其进行无痕智能修复。
+    """
+    # 1. 获得极精准笔画掩膜
+    mask = get_watermark_mask(img)
+
+    # 2. 如果 Mask 全为 0，说明未检测到水印，直接返回原图
+    if cv2.countNonZero(mask) == 0:
+        return img
+
+    # 3. 使用 OpenCV Telea 快速行进修补算法，修补半径设为 3
+    restored = cv2.inpaint(img, mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+    return restored
+
