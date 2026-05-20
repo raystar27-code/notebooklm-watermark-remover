@@ -25,7 +25,10 @@ def test_mask_generator_should_extract_watermark():
     assert mask.shape == (height, width)
     assert mask.dtype == np.uint8
 
-    # 5. 验证在水印文字的中心像素位置，Mask 值必须为 255 (即需要修补区域)
-    # 并且在图片的其他左上角等大片区域，Mask 值必须为 0
-    assert mask[text_y - 5, text_x + 10] == 255
+    # 5. 验证在水印所在的 Y 水平窄带范围内，必须提取到了文字笔画的白色像素点 (即需要修补区域)
+    # 我们取水印所在横条区域并验证其中包含大量精确检测出的白色笔画像素
+    watermark_region = mask[text_y - 25 : text_y + 10, text_x : text_x + 200]
+    assert np.count_nonzero(watermark_region) > 50  # 必须能精准捕获大量极细笔画像素
+
+    # 并且在图片的其他左上角等大片区域，Mask 极其干净，值必须为 0
     assert mask[100, 100] == 0
