@@ -49,7 +49,7 @@ def get_watermark_mask(img: np.ndarray) -> np.ndarray:
         # 几何初步筛选
         if (min_h <= h <= max_h) and (min_w <= w <= max_w) and (min_area <= area <= max_area) and (0.10 <= aspect_ratio <= 3.0):
             cy = y + h / 2.0  # 连通域中心 Y 坐标
-            valid_chars.append({'x': x, 'y': y, 'w': w, 'h': h, 'cy': cy})
+            valid_chars.append({'x': x, 'y': y, 'w': w, 'h': h, 'cy': cy, 'area': area})
 
     # 5. 水平线聚类（寻找处于同一横排的水印字符群）
     # 以 8 像素为阈值归类 Y 轴中心点，找出包含字符数最多的一行
@@ -64,14 +64,19 @@ def get_watermark_mask(img: np.ndarray) -> np.ndarray:
         if not matched:
             lines[char['cy']] = [char]
 
-    # 寻找最佳水印字符行
+    # 6. 寻找最佳水印字符行（评分制：优先考虑在同一行上字符的总像素面积和）
+    # 这能强力、完美地过滤如等距背景虚点、表格框线等字符个数多但面积细碎的背景噪声
+    best_score = 0
     watermark_line = []
     for cy_key, chars in lines.items():
-        if len(chars) > len(watermark_line):
-            watermark_line = chars
+        if len(chars) >= 3: # 仅考虑含有 3 个以上字符的有效行，防止单个大噪点误判
+            score = sum([c['area'] for c in chars])
+            if score > best_score:
+                best_score = score
+                watermark_line = chars
 
-    # 6. 安全判定：若聚类出的单行字符数过少（少于 3 个），视为无水印
-    if len(watermark_line) < 3:
+    # 7. 安全判定：若未找到任何有效的水印行，直接返回空 Mask
+    if not watermark_line:
         return mask
 
     # 7. 计算横向包裹整行文字的 Y 轴范围
