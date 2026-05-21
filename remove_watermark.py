@@ -160,9 +160,9 @@ def _get_lama_model():
 
 def inpaint_watermark(img: np.ndarray) -> np.ndarray:
     """
-    检测输入图像中的 notebooklm 水印，并应用 LaMa 深度学习修复引擎进行无痕智能修复。
-    LaMa 使用快速傅里叶卷积 (FFC) 架构，能够理解全局纹理模式并重建复杂背景，
-    远超传统 OpenCV Telea 扩散算法的修复质量。
+    检测输入图像中的 notebooklm 水印，并截取右下角感兴趣区域 (ROI) 送入 LaMa 深度学习修复引擎进行局部修复。
+    修复完成后将干净的 ROI 重新贴回全局原图。这不仅能减少 99% 的 PyTorch 内存与计算开销，
+    完全杜绝 4K 高清图导致的内存溢出 (OOM) 崩溃，还能将单页图像的修复时间缩短至毫秒级。
     """
     from PIL import Image
 
@@ -173,13 +173,34 @@ def inpaint_watermark(img: np.ndarray) -> np.ndarray:
     if cv2.countNonZero(mask) == 0:
         return img
 
-    # 3. 使用 LaMa 深度学习修复引擎进行无痕纹理重建
+    height, width = img.shape[:2]
+
+    # 3. 提取右下角感兴趣区域 (ROI) 的尺寸坐标（与 Mask 提取机制完美保持一致）
+    roi_w = int(width * 0.12)
+    roi_h = int(height * 0.08)
+    roi_x = width - roi_w
+    roi_y = height - roi_h
+
+    # 4. 截取 ROI 区域的原图与 Mask，使得送入 PyTorch 推理的分辨率由 4K 暴降至 ~450x170
+    img_roi = img[roi_y:height, roi_x:width]
+    mask_roi = mask[roi_y:height, roi_x:width]
+
+    # 5. 使用 LaMa 深度学习修复引擎进行极致局部无痕纹理重建
     lama = _get_lama_model()
-    pil_img = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
-    pil_mask = Image.fromarray(mask)
-    result = lama(pil_img, pil_mask)
-    restored = cv2.cvtColor(np.array(result), cv2.COLOR_RGB2BGR)
-    return restored
+    pil_img_roi = Image.fromarray(cv2.cvtColor(img_roi, cv2.COLOR_BGR2RGB))
+    pil_mask_roi = Image.fromarray(mask_roi)
+    
+    # 局部毫秒级推理
+    result_roi = lama(pil_img_roi, pil_mask_roi)
+    restored_roi = cv2.cvtColor(np.array(result_roi), cv2.COLOR_RGB2BGR)
+
+    # 裁剪回原始 ROI 尺寸（由于 LaMa 内部在推理时会自动将宽/高 pad 到 8 的倍数以符合 FFC 卷积层要求，故此处需裁剪回原尺寸）
+    restored_roi = restored_roi[:roi_h, :roi_w]
+
+    # 6. 将处理完的干净 ROI 无缝缝合回全局大图的右下角，大图其余超宽区域完全保留原汁原味
+    restored_img = img.copy()
+    restored_img[roi_y:height, roi_x:width] = restored_roi
+    return restored_img
 
 
 import argparse
