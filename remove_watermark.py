@@ -147,10 +147,25 @@ def get_watermark_mask(img: np.ndarray) -> np.ndarray:
     mask[roi_y:height, roi_x:width] = dilated_roi_mask
     return mask
 
+# LaMa 深度学习修复引擎（延迟加载单例，避免重复初始化）
+_lama_model = None
+
+def _get_lama_model():
+    """延迟加载并缓存 LaMa 模型实例，避免每页都重新加载权重。"""
+    global _lama_model
+    if _lama_model is None:
+        from simple_lama_inpainting import SimpleLama
+        _lama_model = SimpleLama()
+    return _lama_model
+
 def inpaint_watermark(img: np.ndarray) -> np.ndarray:
     """
-    检测输入图像中的 notebooklm 水印，并应用 Telea 算法对其进行无痕智能修复。
+    检测输入图像中的 notebooklm 水印，并应用 LaMa 深度学习修复引擎进行无痕智能修复。
+    LaMa 使用快速傅里叶卷积 (FFC) 架构，能够理解全局纹理模式并重建复杂背景，
+    远超传统 OpenCV Telea 扩散算法的修复质量。
     """
+    from PIL import Image
+
     # 1. 获得极精准笔画掩膜
     mask = get_watermark_mask(img)
 
@@ -158,8 +173,12 @@ def inpaint_watermark(img: np.ndarray) -> np.ndarray:
     if cv2.countNonZero(mask) == 0:
         return img
 
-    # 3. 使用 OpenCV Telea 快速行进修补算法，修补半径设为 3
-    restored = cv2.inpaint(img, mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+    # 3. 使用 LaMa 深度学习修复引擎进行无痕纹理重建
+    lama = _get_lama_model()
+    pil_img = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    pil_mask = Image.fromarray(mask)
+    result = lama(pil_img, pil_mask)
+    restored = cv2.cvtColor(np.array(result), cv2.COLOR_RGB2BGR)
     return restored
 
 
